@@ -1,0 +1,775 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return hasVerifiedEmail() &&
+             authEmailLower() in ['neuroforge3@gmail.com', 'gmg4750@gmail.com'];
+    }
+
+    function callerProfilePath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function callerProfileExists() {
+      return isSignedIn() && exists(callerProfilePath());
+    }
+
+    function callerProfile() {
+      return get(callerProfilePath()).data;
+    }
+
+    function isActiveUser() {
+      return callerProfileExists() && callerProfile().status == 'ACTIVE';
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || (isActiveUser() && callerProfile().role == 'SUPER_ADMIN');
+    }
+
+    function isPrincipal() {
+      return isActiveUser() && callerProfile().role == 'PRINCIPAL';
+    }
+
+    function isTeacher() {
+      return isActiveUser() && callerProfile().role == 'TEACHER';
+    }
+
+    function isParent() {
+      return isActiveUser() && callerProfile().role == 'PARENT';
+    }
+
+    function isStudent() {
+      return isActiveUser() && callerProfile().role == 'STUDENT';
+    }
+
+    function isStaff() {
+      return isSuperAdmin() || isPrincipal() || isTeacher();
+    }
+
+    function isPrincipalOrSuperAdmin() {
+      return isSuperAdmin() || isPrincipal();
+    }
+
+    function canCallerCreateTeachers() {
+      return isSuperAdmin() ||
+             isPrincipal() ||
+             (isTeacher() && callerProfile().canCreateTeachers == true);
+    }
+
+    function teacherDelegationPolicyEnabled() {
+      return !exists(/databases/$(database)/documents/school_settings/default) ||
+             get(/databases/$(database)/documents/school_settings/default).data.get('allowTeacherDelegationPolicy', true) == true;
+    }
+
+    function emailMatchesAuth(emailValue) {
+      return !('email' in request.auth.token) ||
+             request.auth.token.email == null ||
+             emailValue.lower() == authEmailLower();
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidUserAccount(data, docUserId) {
+      return data.keys().hasAll([
+               'userId', 'fullName', 'email', 'role', 'status',
+               'createdByUserId', 'createdByRole', 'canCreateTeachers',
+               'schoolName', 'gradeClass', 'section', 'studentCode',
+               'linkedStudentIds', 'assignedClasses', 'faceEnrolled', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'fullName', 'email', 'role', 'status',
+               'createdByUserId', 'createdByRole', 'canCreateTeachers',
+               'schoolName', 'gradeClass', 'section', 'studentCode',
+               'studentProfileId', 'linkedStudentIds', 'assignedClasses',
+               'faceEnrolled', 'faceSignature', 'inviteId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == docUserId && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.role in ['SUPER_ADMIN', 'PRINCIPAL', 'TEACHER', 'PARENT', 'STUDENT'] &&
+             data.status in ['PENDING', 'ACTIVE', 'SUSPENDED'] &&
+             data.createdByUserId is string && data.createdByUserId.size() >= 1 && data.createdByUserId.size() <= 128 &&
+             data.createdByRole is string && data.createdByRole.size() >= 1 && data.createdByRole.size() <= 30 &&
+             data.canCreateTeachers is bool &&
+             data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 100 &&
+             data.gradeClass is string && data.gradeClass.size() <= 60 &&
+             data.section is string && data.section.size() <= 30 &&
+             data.studentCode is string && data.studentCode.size() <= 40 &&
+             (!('studentProfileId' in data) || (data.studentProfileId is string && data.studentProfileId.size() <= 128)) &&
+             data.linkedStudentIds is list && data.linkedStudentIds.size() <= 20 &&
+             data.assignedClasses is list && data.assignedClasses.size() <= 30 &&
+             data.faceEnrolled is bool &&
+             (!('faceSignature' in data) || (data.faceSignature is string && data.faceSignature.size() <= 500)) &&
+             (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidInviteClaim(data) {
+      return 'inviteId' in data &&
+             isValidId(data.inviteId) &&
+             hasVerifiedEmail() &&
+             exists(/databases/$(database)/documents/account_invites/$(data.inviteId)) &&
+             get(/databases/$(database)/documents/account_invites/$(data.inviteId)).data.consumed == false &&
+             get(/databases/$(database)/documents/account_invites/$(data.inviteId)).data.email.lower() == authEmailLower() &&
+             data.email.lower() == authEmailLower() &&
+             data.role == get(/databases/$(database)/documents/account_invites/$(data.inviteId)).data.role &&
+             data.status == 'ACTIVE' &&
+             data.canCreateTeachers == get(/databases/$(database)/documents/account_invites/$(data.inviteId)).data.canCreateTeachers &&
+             data.createdByUserId == get(/databases/$(database)/documents/account_invites/$(data.inviteId)).data.createdByUserId &&
+             data.createdByRole == get(/databases/$(database)/documents/account_invites/$(data.inviteId)).data.createdByRole &&
+             data.linkedStudentIds == get(/databases/$(database)/documents/account_invites/$(data.inviteId)).data.linkedStudentIds &&
+             data.assignedClasses == get(/databases/$(database)/documents/account_invites/$(data.inviteId)).data.assignedClasses;
+    }
+
+    function isValidAccountInvite(data) {
+      return data.keys().hasAll([
+               'email', 'fullName', 'role', 'canCreateTeachers',
+               'schoolName', 'gradeClass', 'section', 'studentCode',
+               'linkedStudentIds', 'assignedClasses',
+               'createdByUserId', 'createdByRole', 'consumed', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'email', 'fullName', 'role', 'canCreateTeachers',
+               'schoolName', 'gradeClass', 'section', 'studentCode',
+               'studentProfileId', 'linkedStudentIds', 'assignedClasses',
+               'createdByUserId', 'createdByRole', 'consumed', 'createdAt', 'updatedAt'
+             ]) &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+             data.role in ['SUPER_ADMIN', 'PRINCIPAL', 'TEACHER', 'PARENT', 'STUDENT'] &&
+             data.canCreateTeachers is bool &&
+             data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 100 &&
+             data.gradeClass is string && data.gradeClass.size() <= 60 &&
+             data.section is string && data.section.size() <= 30 &&
+             data.studentCode is string && data.studentCode.size() <= 40 &&
+             (!('studentProfileId' in data) || (data.studentProfileId is string && data.studentProfileId.size() <= 128)) &&
+             data.linkedStudentIds is list && data.linkedStudentIds.size() <= 20 &&
+             data.assignedClasses is list && data.assignedClasses.size() <= 30 &&
+             data.createdByUserId is string && data.createdByUserId.size() >= 1 && data.createdByUserId.size() <= 128 &&
+             data.createdByRole is string && data.createdByRole.size() >= 1 && data.createdByRole.size() <= 30 &&
+             data.consumed is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidStudentProfile(data) {
+      return data.keys().hasAll([
+               'studentUserId', 'fullName', 'rollNumber', 'gradeClass', 'section',
+               'parentName', 'parentEmail', 'parentPhone',
+               'faceEncodings', 'facePhotoCount',
+               'registeredByUserId', 'registeredByRole', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'studentUserId', 'fullName', 'rollNumber', 'gradeClass', 'section',
+               'parentName', 'parentEmail', 'parentPhone',
+               'faceEncodings', 'facePhotoCount', 'faceMetadata', 'faceRegisteredAt',
+               'registeredByUserId', 'registeredByRole', 'createdAt', 'updatedAt'
+             ]) &&
+             data.studentUserId is string && data.studentUserId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+             data.rollNumber is string && data.rollNumber.size() >= 1 && data.rollNumber.size() <= 40 &&
+             data.gradeClass is string && data.gradeClass.size() >= 1 && data.gradeClass.size() <= 60 &&
+             data.section is string && data.section.size() >= 1 && data.section.size() <= 30 &&
+             data.parentName is string && data.parentName.size() >= 1 && data.parentName.size() <= 80 &&
+             data.parentEmail is string && data.parentEmail.size() <= 120 &&
+             data.parentPhone is string && data.parentPhone.size() <= 30 &&
+             data.faceEncodings is list && data.faceEncodings.size() == 5 &&
+             data.facePhotoCount is int && data.facePhotoCount == 5 &&
+             (!('faceMetadata' in data) || (data.faceMetadata is string && data.faceMetadata.size() <= 200)) &&
+             (!('faceRegisteredAt' in data) || (data.faceRegisteredAt is timestamp && data.faceRegisteredAt <= request.time)) &&
+             data.registeredByUserId is string && data.registeredByUserId.size() >= 1 && data.registeredByUserId.size() <= 128 &&
+             data.registeredByRole in ['SUPER_ADMIN', 'PRINCIPAL', 'TEACHER'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidAdminVault(data, userId) {
+      return data.keys().hasAll(['userId', 'passwordHash', 'salt', 'createdAt']) &&
+             data.keys().hasOnly([
+               'userId', 'passwordHash', 'salt',
+               'mustChangePassword', 'failedAttempts', 'lockedUntilMs',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId &&
+             data.passwordHash is string && data.passwordHash.size() >= 32 && data.passwordHash.size() <= 128 &&
+             data.salt is string && data.salt.size() >= 16 && data.salt.size() <= 64 &&
+             (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
+             (!('failedAttempts' in data) || (data.failedAttempts is int && data.failedAttempts >= 0 && data.failedAttempts <= 20)) &&
+             (!('lockedUntilMs' in data) || (data.lockedUntilMs is int && data.lockedUntilMs >= 0)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.keys().hasAll([
+               'studentProfileId', 'studentUserId', 'studentName', 'studentCode', 'gradeClass',
+               'subject', 'status', 'confidence', 'verificationMethod',
+               'markedByUserId', 'markedByName', 'dateLabel', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'studentProfileId', 'studentUserId', 'studentName', 'studentCode', 'gradeClass',
+               'subject', 'status', 'confidence', 'verificationMethod',
+               'markedByUserId', 'markedByName', 'dateLabel', 'createdAt', 'updatedAt'
+             ]) &&
+             data.studentProfileId is string && data.studentProfileId.size() <= 128 &&
+             data.studentUserId is string && data.studentUserId.size() <= 128 &&
+             (data.studentProfileId.size() >= 1 || data.studentUserId.size() >= 1) &&
+             data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80 &&
+             data.studentCode is string && data.studentCode.size() >= 1 && data.studentCode.size() <= 40 &&
+             data.gradeClass is string && data.gradeClass.size() >= 1 && data.gradeClass.size() <= 60 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60 &&
+             data.status in ['PRESENT', 'LATE', 'ABSENT'] &&
+             (data.confidence is float || data.confidence is int) && data.confidence >= 0 && data.confidence <= 1 &&
+             data.verificationMethod in ['FACE_RECOGNITION', 'MANUAL_CHECKIN'] &&
+             data.markedByUserId is string && data.markedByUserId.size() >= 1 && data.markedByUserId.size() <= 128 &&
+             data.markedByName is string && data.markedByName.size() >= 1 && data.markedByName.size() <= 80 &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 30 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidHomeworkItem(data) {
+      return data.keys().hasAll([
+               'teacherUserId', 'teacherName', 'gradeClass', 'subject',
+               'title', 'description', 'dueDateLabel', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'teacherUserId', 'teacherName', 'gradeClass', 'subject',
+               'title', 'description', 'dueDateLabel', 'createdAt', 'updatedAt'
+             ]) &&
+             data.teacherUserId is string && data.teacherUserId.size() >= 1 && data.teacherUserId.size() <= 128 &&
+             data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 80 &&
+             data.gradeClass is string && data.gradeClass.size() >= 1 && data.gradeClass.size() <= 60 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.description is string && data.description.size() <= 600 &&
+             data.dueDateLabel is string && data.dueDateLabel.size() >= 1 && data.dueDateLabel.size() <= 40 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidSchoolNotice(data) {
+      return data.keys().hasAll([
+               'authorUserId', 'authorName', 'title', 'body',
+               'category', 'priority', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'authorUserId', 'authorName', 'title', 'body',
+               'category', 'priority', 'createdAt', 'updatedAt'
+             ]) &&
+             data.authorUserId is string && data.authorUserId.size() >= 1 && data.authorUserId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 1000 &&
+             data.category in ['ACADEMICS', 'EVENTS', 'SPORTS', 'ADMIN'] &&
+             data.priority in ['URGENT', 'GENERAL', 'EVENT'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidLostFoundItem(data) {
+      return data.keys().hasAll([
+               'reporterUserId', 'reporterName', 'title', 'description',
+               'category', 'location', 'itemType', 'status', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'reporterUserId', 'reporterName', 'title', 'description',
+               'category', 'location', 'itemType', 'status', 'photoBase64',
+               'claimedByName', 'claimVerificationNote', 'verifiedByUserId', 'verifiedByName',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.reporterUserId is string && data.reporterUserId.size() >= 1 && data.reporterUserId.size() <= 128 &&
+             data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 80 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.description is string && data.description.size() <= 400 &&
+             data.category in ['ELECTRONICS', 'BOOKS', 'UNIFORM', 'BOTTLE', 'OTHER'] &&
+             data.location is string && data.location.size() >= 1 && data.location.size() <= 80 &&
+             data.itemType in ['LOST', 'FOUND'] &&
+             data.status in ['OPEN', 'LOST', 'FOUND', 'CLAIMED', 'RETURNED'] &&
+             (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 120000)) &&
+             (!('claimedByName' in data) || (data.claimedByName is string && data.claimedByName.size() <= 80)) &&
+             (!('claimVerificationNote' in data) || (data.claimVerificationNote is string && data.claimVerificationNote.size() <= 300)) &&
+             (!('verifiedByUserId' in data) || (data.verifiedByUserId is string && data.verifiedByUserId.size() <= 128)) &&
+             (!('verifiedByName' in data) || (data.verifiedByName is string && data.verifiedByName.size() <= 80)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidTeacherMessage(data) {
+      return data.keys().hasAll([
+               'parentUserId', 'parentName', 'studentUserId', 'studentName',
+               'subject', 'message', 'status', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'parentUserId', 'parentName', 'studentUserId', 'studentName',
+               'subject', 'message', 'teacherReply', 'repliedByName', 'status',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.parentUserId is string && data.parentUserId.size() >= 1 && data.parentUserId.size() <= 128 &&
+             data.parentName is string && data.parentName.size() >= 1 && data.parentName.size() <= 80 &&
+             data.studentUserId is string && data.studentUserId.size() >= 1 && data.studentUserId.size() <= 128 &&
+             data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 800 &&
+             (!('teacherReply' in data) || (data.teacherReply is string && data.teacherReply.size() <= 800)) &&
+             (!('repliedByName' in data) || (data.repliedByName is string && data.repliedByName.size() <= 80)) &&
+             data.status in ['OPEN', 'REPLIED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidSchoolSettings(data) {
+      return data.keys().hasAll([
+               'schoolName', 'academicTerm', 'faceMatchThreshold',
+               'allowSelfRegistration', 'updatedByUserId', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'schoolName', 'academicTerm', 'faceMatchThreshold',
+               'allowSelfRegistration', 'allowTeacherDelegationPolicy',
+               'updatedByUserId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 100 &&
+             data.academicTerm is string && data.academicTerm.size() >= 1 && data.academicTerm.size() <= 60 &&
+             (data.faceMatchThreshold is float || data.faceMatchThreshold is int) &&
+             data.faceMatchThreshold >= 0.5 && data.faceMatchThreshold <= 0.99 &&
+             data.allowSelfRegistration is bool &&
+             (!('allowTeacherDelegationPolicy' in data) || data.allowTeacherDelegationPolicy is bool) &&
+             data.updatedByUserId is string && data.updatedByUserId.size() >= 1 && data.updatedByUserId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+               'actorUserId', 'actorEmail', 'actorRole', 'actionType',
+               'targetUserId', 'details', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'actorUserId', 'actorEmail', 'actorRole', 'actionType',
+               'targetUserId', 'details', 'createdAt'
+             ]) &&
+             data.actorUserId is string && data.actorUserId.size() >= 1 && data.actorUserId.size() <= 128 &&
+             data.actorEmail is string && data.actorEmail.size() <= 120 &&
+             data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 30 &&
+             data.actionType in [
+               'LOGIN_ATTEMPT', 'ROLE_CHANGE', 'USER_CREATED', 'USER_APPROVED',
+               'USER_DELETED', 'PASSWORD_RESET', 'ADMIN_VAULT_CREATED',
+               'ADMIN_UNLOCK', 'ADMIN_UNLOCK_FAILED', 'STUDENT_FACE_REGISTERED',
+               'ATTENDANCE_MARKED'
+             ] &&
+             data.targetUserId is string && data.targetUserId.size() <= 128 &&
+             data.details is string && data.details.size() >= 1 && data.details.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        isSuperAdmin() ||
+        (isPrincipal() && resource != null && existing().role in ['TEACHER', 'PARENT', 'STUDENT']) ||
+        (isTeacher() && resource != null && existing().role == 'STUDENT') ||
+        (isParent() && userId in callerProfile().linkedStudentIds)
+      );
+
+      allow list: if isSuperAdmin() ||
+                    (isPrincipal() && existing().role in ['TEACHER', 'PARENT', 'STUDENT']) ||
+                    (isTeacher() && existing().role == 'STUDENT') ||
+                    (isParent() && existing().userId in callerProfile().linkedStudentIds);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserAccount(incoming(), userId) && (
+                         (
+                           request.auth.uid == userId && (
+                             (isBootstrappedSuperAdmin() &&
+                               incoming().role == 'SUPER_ADMIN' &&
+                               incoming().status == 'ACTIVE' &&
+                               incoming().canCreateTeachers == true &&
+                               incoming().email.lower() == authEmailLower()) ||
+                             (!isBootstrappedSuperAdmin() && isValidInviteClaim(incoming())) ||
+                             (!isBootstrappedSuperAdmin() &&
+                               incoming().role == 'STUDENT' &&
+                               incoming().status == 'PENDING' &&
+                               incoming().canCreateTeachers == false &&
+                               incoming().linkedStudentIds.size() == 0 &&
+                               incoming().assignedClasses.size() == 0 &&
+                               emailMatchesAuth(incoming().email))
+                           )
+                         ) ||
+                         (isSuperAdmin() && (
+                           !(incoming().email.lower() in ['neuroforge3@gmail.com', 'gmg4750@gmail.com']) ||
+                           (incoming().role == 'SUPER_ADMIN' && incoming().status == 'ACTIVE' && incoming().canCreateTeachers == true)
+                         ))
+                       );
+
+      allow update: if isValidId(userId) &&
+                       isValidUserAccount(incoming(), userId) && (
+                         (
+                           isBootstrappedSuperAdmin() &&
+                           request.auth.uid == userId &&
+                           incoming().userId == userId &&
+                           incoming().email.lower() == authEmailLower() &&
+                           incoming().role == 'SUPER_ADMIN' &&
+                           incoming().status == 'ACTIVE' &&
+                           incoming().canCreateTeachers == true
+                         ) ||
+                         (
+                           incoming().userId == existing().userId &&
+                           incoming().email == existing().email &&
+                           incoming().createdAt == existing().createdAt && (
+                             (
+                               request.auth.uid == userId &&
+                               existing().status == 'ACTIVE' &&
+                               incoming().role == existing().role &&
+                               incoming().status == existing().status &&
+                               incoming().canCreateTeachers == existing().canCreateTeachers &&
+                               incoming().linkedStudentIds == existing().linkedStudentIds &&
+                               incoming().assignedClasses == existing().assignedClasses && (
+                                 incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt']) ||
+                                 incoming().diff(existing()).affectedKeys().hasOnly(['faceEnrolled', 'faceSignature', 'updatedAt'])
+                               )
+                             ) ||
+                             (
+                               isPrincipal() &&
+                               existing().role in ['TEACHER', 'STUDENT'] &&
+                               incoming().role in ['TEACHER', 'STUDENT'] &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'fullName', 'gradeClass', 'section', 'studentCode',
+                                 'assignedClasses', 'canCreateTeachers', 'status', 'updatedAt'
+                               ])
+                             ) ||
+                             (
+                               isSuperAdmin() &&
+                               (!(existing().email.lower() in ['neuroforge3@gmail.com', 'gmg4750@gmail.com']) ||
+                                 (incoming().role == 'SUPER_ADMIN' && incoming().status == 'ACTIVE' && incoming().canCreateTeachers == true)) &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'role', 'status', 'canCreateTeachers', 'fullName', 'schoolName',
+                                 'gradeClass', 'section', 'studentCode', 'studentProfileId',
+                                 'linkedStudentIds', 'assignedClasses', 'faceEnrolled', 'faceSignature', 'updatedAt'
+                               ])
+                             )
+                           )
+                         )
+                       );
+
+      allow delete: if isSuperAdmin() &&
+                       isValidId(userId) &&
+                       request.auth.uid != userId &&
+                       !(existing().email.lower() in ['neuroforge3@gmail.com', 'gmg4750@gmail.com']);
+
+      // Per-student homework progress
+      match /homework_progress/{homeworkId} {
+        allow get: if isValidId(userId) && isValidId(homeworkId) && (
+          request.auth.uid == userId ||
+          isStaff() ||
+          (isParent() && userId in callerProfile().linkedStudentIds)
+        );
+        allow list: if request.auth.uid == userId ||
+                      isStaff() ||
+                      (isParent() && userId in callerProfile().linkedStudentIds);
+        allow create, update: if request.auth.uid == userId &&
+                                 isActiveUser() &&
+                                 isValidId(userId) &&
+                                 isValidId(homeworkId) &&
+                                 incoming().keys().hasAll(['userId', 'homeworkId', 'completed', 'createdAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'homeworkId', 'completed', 'createdAt', 'updatedAt']) &&
+                                 incoming().userId == userId &&
+                                 incoming().homeworkId == homeworkId &&
+                                 incoming().completed is bool &&
+                                 incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                                 (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time));
+        allow delete: if request.auth.uid == userId || isSuperAdmin();
+      }
+
+      // Per-user notice acknowledgements
+      match /notice_acks/{noticeId} {
+        allow get: if request.auth.uid == userId && isValidId(userId) && isValidId(noticeId);
+        allow list: if request.auth.uid == userId;
+        allow create, update: if request.auth.uid == userId &&
+                                 isActiveUser() &&
+                                 isValidId(userId) &&
+                                 isValidId(noticeId) &&
+                                 incoming().keys().hasAll(['userId', 'noticeId', 'acknowledged', 'createdAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'noticeId', 'acknowledged', 'createdAt', 'updatedAt']) &&
+                                 incoming().userId == userId &&
+                                 incoming().noticeId == noticeId &&
+                                 incoming().acknowledged is bool &&
+                                 incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                                 (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time));
+        allow delete: if request.auth.uid == userId || isSuperAdmin();
+      }
+    }
+
+    // --- /account_invites/{inviteId} ---
+    match /account_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isPrincipalOrSuperAdmin() ||
+        (isTeacher() && existing().createdByUserId == request.auth.uid) ||
+        (hasVerifiedEmail() && existing().email.lower() == authEmailLower())
+      );
+      allow list: if isPrincipalOrSuperAdmin() ||
+                    (isTeacher() && existing().createdByUserId == request.auth.uid) ||
+                    (hasVerifiedEmail() && existing().email.lower() == authEmailLower());
+
+      allow create: if isValidId(inviteId) &&
+                       isValidAccountInvite(incoming()) &&
+                       !(incoming().email.lower() in ['neuroforge3@gmail.com', 'gmg4750@gmail.com']) &&
+                       incoming().createdByUserId == request.auth.uid &&
+                       incoming().consumed == false && (
+                         isSuperAdmin() ||
+                         (isPrincipal() &&
+                           incoming().role in ['TEACHER', 'PARENT', 'STUDENT'] &&
+                           incoming().createdByRole == 'PRINCIPAL') ||
+                         (isTeacher() &&
+                           incoming().createdByRole == 'TEACHER' && (
+                             (incoming().role == 'STUDENT' && incoming().canCreateTeachers == false) ||
+                             (incoming().role == 'TEACHER' &&
+                               callerProfile().canCreateTeachers == true &&
+                               teacherDelegationPolicyEnabled() &&
+                               incoming().canCreateTeachers == false)
+                           ))
+                       );
+
+      allow update: if isValidId(inviteId) &&
+                       isValidAccountInvite(incoming()) &&
+                       incoming().createdByUserId == existing().createdByUserId &&
+                       incoming().createdAt == existing().createdAt && (
+                         isSuperAdmin() ||
+                         (hasVerifiedEmail() &&
+                           existing().email.lower() == authEmailLower() &&
+                           existing().consumed == false &&
+                           incoming().consumed == true &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['consumed', 'updatedAt']))
+                       );
+
+      allow delete: if isValidId(inviteId) && (
+        isSuperAdmin() ||
+        (isPrincipal() && existing().role in ['TEACHER', 'PARENT', 'STUDENT'])
+      );
+    }
+
+    // --- /student_profiles/{profileId} ---
+    match /student_profiles/{profileId} {
+      allow get: if isValidId(profileId) && (
+        isStaff() ||
+        (isStudent() && (existing().studentUserId == request.auth.uid || profileId == callerProfile().studentProfileId)) ||
+        (isParent() && (existing().studentUserId in callerProfile().linkedStudentIds || profileId in callerProfile().linkedStudentIds))
+      );
+      allow list: if isStaff() ||
+                    (isStudent() && (existing().studentUserId == request.auth.uid || profileId == callerProfile().studentProfileId)) ||
+                    (isParent() && (existing().studentUserId in callerProfile().linkedStudentIds || profileId in callerProfile().linkedStudentIds));
+      allow create: if isStaff() &&
+                       isValidId(profileId) &&
+                       incoming().registeredByUserId == request.auth.uid &&
+                       isValidStudentProfile(incoming());
+      allow update: if isStaff() &&
+                       isValidId(profileId) &&
+                       isValidStudentProfile(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'studentUserId', 'fullName', 'rollNumber', 'gradeClass', 'section',
+                         'parentName', 'parentEmail', 'parentPhone',
+                         'faceEncodings', 'facePhotoCount', 'faceMetadata', 'faceRegisteredAt', 'updatedAt'
+                       ]);
+      allow delete: if isPrincipalOrSuperAdmin() && isValidId(profileId);
+    }
+
+    // --- /admin_security/{userId} ---
+    match /admin_security/{userId} {
+      allow get: if isSuperAdmin() && request.auth.uid == userId && isValidId(userId);
+      allow list: if false;
+      allow create: if isSuperAdmin() &&
+                       request.auth.uid == userId &&
+                       isValidId(userId) &&
+                       isValidAdminVault(incoming(), userId);
+      allow update: if isSuperAdmin() &&
+                       request.auth.uid == userId &&
+                       isValidId(userId) &&
+                       isValidAdminVault(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'passwordHash', 'salt', 'mustChangePassword',
+                         'failedAttempts', 'lockedUntilMs', 'updatedAt'
+                       ]);
+      allow delete: if isSuperAdmin() && isValidId(userId);
+    }
+
+    // --- /attendance/{recordId} ---
+    match /attendance/{recordId} {
+      allow get: if isValidId(recordId) && (
+        isStaff() ||
+        (isStudent() && (existing().studentUserId == request.auth.uid || existing().studentProfileId == callerProfile().studentProfileId)) ||
+        (isParent() && (existing().studentUserId in callerProfile().linkedStudentIds || existing().studentProfileId in callerProfile().linkedStudentIds))
+      );
+      allow list: if isStaff() ||
+                    (isStudent() && (existing().studentUserId == request.auth.uid || existing().studentProfileId == callerProfile().studentProfileId)) ||
+                    (isParent() && (existing().studentUserId in callerProfile().linkedStudentIds || existing().studentProfileId in callerProfile().linkedStudentIds));
+      allow create: if isStaff() &&
+                       isValidId(recordId) &&
+                       incoming().markedByUserId == request.auth.uid &&
+                       isValidAttendanceRecord(incoming());
+      allow update: if isStaff() &&
+                       isValidId(recordId) &&
+                       isValidAttendanceRecord(incoming()) &&
+                       incoming().studentUserId == existing().studentUserId &&
+                       incoming().studentProfileId == existing().studentProfileId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(recordId);
+    }
+
+    // --- /homework/{homeworkId} ---
+    match /homework/{homeworkId} {
+      allow get: if isValidId(homeworkId) && (isActiveUser() || isSuperAdmin());
+      allow list: if isActiveUser() || isSuperAdmin();
+      allow create: if isStaff() &&
+                       isValidId(homeworkId) &&
+                       incoming().teacherUserId == request.auth.uid &&
+                       isValidHomeworkItem(incoming());
+      allow update: if isStaff() &&
+                       isValidId(homeworkId) &&
+                       isValidHomeworkItem(incoming()) &&
+                       incoming().teacherUserId == existing().teacherUserId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'subject', 'gradeClass', 'title', 'description', 'dueDateLabel', 'updatedAt'
+                       ]);
+      allow delete: if isStaff() && isValidId(homeworkId) && (isPrincipalOrSuperAdmin() || existing().teacherUserId == request.auth.uid);
+    }
+
+    // --- /notices/{noticeId} ---
+    match /notices/{noticeId} {
+      allow get: if isValidId(noticeId) && (isActiveUser() || isSuperAdmin());
+      allow list: if isActiveUser() || isSuperAdmin();
+      allow create: if isStaff() &&
+                       isValidId(noticeId) &&
+                       incoming().authorUserId == request.auth.uid &&
+                       isValidSchoolNotice(incoming());
+      allow update: if isStaff() &&
+                       isValidId(noticeId) &&
+                       isValidSchoolNotice(incoming()) &&
+                       incoming().authorUserId == existing().authorUserId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'body', 'category', 'priority', 'updatedAt'
+                       ]);
+      allow delete: if isStaff() && isValidId(noticeId) && (isPrincipalOrSuperAdmin() || existing().authorUserId == request.auth.uid);
+    }
+
+    // --- /lost_found/{itemId} ---
+    match /lost_found/{itemId} {
+      allow get: if isValidId(itemId) && (isActiveUser() || isSuperAdmin());
+      allow list: if isActiveUser() || isSuperAdmin();
+      allow create: if isActiveUser() &&
+                       isValidId(itemId) &&
+                       incoming().reporterUserId == request.auth.uid &&
+                       isValidLostFoundItem(incoming());
+      allow update: if isActiveUser() &&
+                       isValidId(itemId) &&
+                       isValidLostFoundItem(incoming()) &&
+                       incoming().reporterUserId == existing().reporterUserId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (!(existing().status in ['CLAIMED', 'RETURNED']) &&
+                           incoming().status == 'CLAIMED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'claimedByName', 'claimVerificationNote',
+                             'verifiedByUserId', 'verifiedByName', 'updatedAt'
+                           ])) ||
+                         (existing().status == 'CLAIMED' &&
+                           incoming().status == 'RETURNED' &&
+                           (isStaff() || existing().reporterUserId == request.auth.uid) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'claimVerificationNote', 'verifiedByUserId', 'verifiedByName', 'updatedAt'
+                           ])) ||
+                         ((existing().reporterUserId == request.auth.uid || isPrincipalOrSuperAdmin()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'description', 'category', 'location', 'photoBase64', 'status', 'updatedAt'
+                           ]))
+                       );
+      allow delete: if isValidId(itemId) && (isPrincipalOrSuperAdmin() || (isActiveUser() && existing().reporterUserId == request.auth.uid));
+    }
+
+    // --- /teacher_messages/{messageId} ---
+    match /teacher_messages/{messageId} {
+      allow get: if isValidId(messageId) && (
+        isStaff() ||
+        (isParent() && existing().parentUserId == request.auth.uid)
+      );
+      allow list: if isStaff() ||
+                    (isParent() && existing().parentUserId == request.auth.uid);
+      allow create: if isParent() &&
+                       isValidId(messageId) &&
+                       incoming().parentUserId == request.auth.uid &&
+                       incoming().studentUserId in callerProfile().linkedStudentIds &&
+                       incoming().status == 'OPEN' &&
+                       isValidTeacherMessage(incoming());
+      allow update: if isStaff() &&
+                       isValidId(messageId) &&
+                       isValidTeacherMessage(incoming()) &&
+                       incoming().parentUserId == existing().parentUserId &&
+                       incoming().studentUserId == existing().studentUserId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'teacherReply', 'repliedByName', 'status', 'updatedAt'
+                       ]);
+      allow delete: if isSuperAdmin() && isValidId(messageId);
+    }
+
+    // --- /school_settings/{settingId} ---
+    match /school_settings/{settingId} {
+      allow get: if isValidId(settingId) && (isActiveUser() || isSuperAdmin());
+      allow list: if isPrincipalOrSuperAdmin();
+      allow create, update: if isSuperAdmin() &&
+                               isValidId(settingId) &&
+                               incoming().updatedByUserId == request.auth.uid &&
+                               isValidSchoolSettings(incoming());
+      allow delete: if false;
+    }
+
+    // --- /audit_logs/{logId} ---
+    match /audit_logs/{logId} {
+      allow get: if isPrincipalOrSuperAdmin() && isValidId(logId);
+      allow list: if isPrincipalOrSuperAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       incoming().actorUserId == request.auth.uid &&
+                       isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

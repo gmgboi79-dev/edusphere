@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.EduSphere" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:statusBarColor">#1B3B8B</item>
+        <item name="android:navigationBarColor">#1B3B8B</item>
+    </style>
+
+    <style name="Theme.MyApplication" parent="Theme.EduSphere" />
+</resources>

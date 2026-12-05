@@ -1,0 +1,6 @@
+{
+  "name": "EduSphere",
+  "description": "Smart school ecosystem with Face Recognition Attendance, Lost & Found, Notices, Homework, Parent Dashboard, and AI Assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

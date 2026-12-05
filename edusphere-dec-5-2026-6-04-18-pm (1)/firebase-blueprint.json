@@ -1,0 +1,431 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authoritative 5-tier RBAC user account with backend-enforced role, creator delegation flags, and approval status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "PRINCIPAL", "TEACHER", "PARENT", "STUDENT"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "ACTIVE", "SUSPENDED"]
+        },
+        "createdByUserId": { "type": "string" },
+        "createdByRole": { "type": "string" },
+        "canCreateTeachers": { "type": "boolean" },
+        "schoolName": { "type": "string" },
+        "gradeClass": { "type": "string" },
+        "section": { "type": "string" },
+        "studentCode": { "type": "string" },
+        "studentProfileId": { "type": "string" },
+        "linkedStudentIds": { "type": "array" },
+        "assignedClasses": { "type": "array" },
+        "faceEnrolled": { "type": "boolean" },
+        "faceSignature": { "type": "string" },
+        "inviteId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "email",
+        "role",
+        "status",
+        "createdByUserId",
+        "createdByRole",
+        "canCreateTeachers",
+        "schoolName",
+        "gradeClass",
+        "section",
+        "studentCode",
+        "linkedStudentIds",
+        "assignedClasses",
+        "faceEnrolled",
+        "createdAt"
+      ]
+    },
+    "AccountInvite": {
+      "title": "AccountInvite",
+      "description": "Hierarchy-enforced role invitation binding an email address to a role and delegation flags.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "PRINCIPAL", "TEACHER", "PARENT", "STUDENT"]
+        },
+        "canCreateTeachers": { "type": "boolean" },
+        "schoolName": { "type": "string" },
+        "gradeClass": { "type": "string" },
+        "section": { "type": "string" },
+        "studentCode": { "type": "string" },
+        "studentProfileId": { "type": "string" },
+        "linkedStudentIds": { "type": "array" },
+        "assignedClasses": { "type": "array" },
+        "createdByUserId": { "type": "string" },
+        "createdByRole": { "type": "string" },
+        "consumed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "email",
+        "fullName",
+        "role",
+        "canCreateTeachers",
+        "schoolName",
+        "gradeClass",
+        "section",
+        "studentCode",
+        "linkedStudentIds",
+        "assignedClasses",
+        "createdByUserId",
+        "createdByRole",
+        "consumed",
+        "createdAt"
+      ]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Registered student profile with parent info and 5 facial landmark encodings for biometric attendance.",
+      "type": "object",
+      "properties": {
+        "studentUserId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "rollNumber": { "type": "string" },
+        "gradeClass": { "type": "string" },
+        "section": { "type": "string" },
+        "parentName": { "type": "string" },
+        "parentEmail": { "type": "string" },
+        "parentPhone": { "type": "string" },
+        "faceEncodings": { "type": "array" },
+        "facePhotoCount": { "type": "integer" },
+        "faceMetadata": { "type": "string" },
+        "faceRegisteredAt": { "type": "string", "format": "date-time" },
+        "registeredByUserId": { "type": "string" },
+        "registeredByRole": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "studentUserId",
+        "fullName",
+        "rollNumber",
+        "gradeClass",
+        "section",
+        "parentName",
+        "parentEmail",
+        "parentPhone",
+        "faceEncodings",
+        "facePhotoCount",
+        "registeredByUserId",
+        "registeredByRole",
+        "createdAt"
+      ]
+    },
+    "AdminVaultCredential": {
+      "title": "AdminVaultCredential",
+      "description": "Salted PBKDF2 password hash, first-login rotation flag, and brute-force lockout state for Super Admin vault.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "salt": { "type": "string" },
+        "mustChangePassword": { "type": "boolean" },
+        "failedAttempts": { "type": "integer" },
+        "lockedUntilMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "passwordHash", "salt", "createdAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Attendance check-in marked by Teacher, Principal, or Super Admin.",
+      "type": "object",
+      "properties": {
+        "studentProfileId": { "type": "string" },
+        "studentUserId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "studentCode": { "type": "string" },
+        "gradeClass": { "type": "string" },
+        "subject": { "type": "string" },
+        "status": { "type": "string", "enum": ["PRESENT", "LATE", "ABSENT"] },
+        "confidence": { "type": "number" },
+        "verificationMethod": { "type": "string", "enum": ["FACE_RECOGNITION", "MANUAL_CHECKIN"] },
+        "markedByUserId": { "type": "string" },
+        "markedByName": { "type": "string" },
+        "dateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "studentProfileId",
+        "studentUserId",
+        "studentName",
+        "studentCode",
+        "gradeClass",
+        "subject",
+        "status",
+        "confidence",
+        "verificationMethod",
+        "markedByUserId",
+        "markedByName",
+        "dateLabel",
+        "createdAt"
+      ]
+    },
+    "HomeworkItem": {
+      "title": "HomeworkItem",
+      "description": "Class homework assignment created by Teacher, Principal, or Super Admin.",
+      "type": "object",
+      "properties": {
+        "teacherUserId": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "gradeClass": { "type": "string" },
+        "subject": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "dueDateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "teacherUserId",
+        "teacherName",
+        "gradeClass",
+        "subject",
+        "title",
+        "description",
+        "dueDateLabel",
+        "createdAt"
+      ]
+    },
+    "HomeworkProgress": {
+      "title": "HomeworkProgress",
+      "description": "Per-student completion state for an assignment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "homeworkId": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "homeworkId", "completed", "createdAt"]
+    },
+    "SchoolNotice": {
+      "title": "SchoolNotice",
+      "description": "School notice created by Teacher, Principal, or Super Admin.",
+      "type": "object",
+      "properties": {
+        "authorUserId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string", "enum": ["ACADEMICS", "EVENTS", "SPORTS", "ADMIN"] },
+        "priority": { "type": "string", "enum": ["URGENT", "GENERAL", "EVENT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUserId", "authorName", "title", "body", "category", "priority", "createdAt"]
+    },
+    "NoticeAcknowledgement": {
+      "title": "NoticeAcknowledgement",
+      "description": "Per-user notice read/acknowledgement flag.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "noticeId": { "type": "string" },
+        "acknowledged": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "noticeId", "acknowledged", "createdAt"]
+    },
+    "LostFoundItem": {
+      "title": "LostFoundItem",
+      "description": "Campus lost and found report.",
+      "type": "object",
+      "properties": {
+        "reporterUserId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["ELECTRONICS", "BOOKS", "UNIFORM", "BOTTLE", "OTHER"] },
+        "location": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["LOST", "FOUND"] },
+        "status": { "type": "string", "enum": ["LOST", "FOUND", "CLAIMED", "RETURNED", "OPEN"] },
+        "photoBase64": { "type": "string" },
+        "claimedByName": { "type": "string" },
+        "claimVerificationNote": { "type": "string" },
+        "verifiedByUserId": { "type": "string" },
+        "verifiedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reporterUserId",
+        "reporterName",
+        "title",
+        "description",
+        "category",
+        "location",
+        "itemType",
+        "status",
+        "createdAt"
+      ]
+    },
+    "TeacherMessage": {
+      "title": "TeacherMessage",
+      "description": "Parent-to-teacher communication thread for a linked child.",
+      "type": "object",
+      "properties": {
+        "parentUserId": { "type": "string" },
+        "parentName": { "type": "string" },
+        "studentUserId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "teacherReply": { "type": "string" },
+        "repliedByName": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REPLIED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "parentUserId",
+        "parentName",
+        "studentUserId",
+        "studentName",
+        "subject",
+        "message",
+        "status",
+        "createdAt"
+      ]
+    },
+    "SchoolSettings": {
+      "title": "SchoolSettings",
+      "description": "Super-Admin-managed campus configuration.",
+      "type": "object",
+      "properties": {
+        "schoolName": { "type": "string" },
+        "academicTerm": { "type": "string" },
+        "faceMatchThreshold": { "type": "number" },
+        "allowSelfRegistration": { "type": "boolean" },
+        "allowTeacherDelegationPolicy": { "type": "boolean" },
+        "updatedByUserId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolName",
+        "academicTerm",
+        "faceMatchThreshold",
+        "allowSelfRegistration",
+        "updatedByUserId",
+        "createdAt"
+      ]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable security audit log entry.",
+      "type": "object",
+      "properties": {
+        "actorUserId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "actionType": {
+          "type": "string",
+          "enum": [
+            "LOGIN_ATTEMPT",
+            "ROLE_CHANGE",
+            "USER_CREATED",
+            "USER_APPROVED",
+            "USER_DELETED",
+            "PASSWORD_RESET",
+            "ADMIN_VAULT_CREATED",
+            "ADMIN_UNLOCK",
+            "ADMIN_UNLOCK_FAILED",
+            "STUDENT_FACE_REGISTERED",
+            "ATTENDANCE_MARKED"
+          ]
+        },
+        "targetUserId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "actorUserId",
+        "actorEmail",
+        "actorRole",
+        "actionType",
+        "targetUserId",
+        "details",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authoritative 5-tier user accounts with delegation flags and approval status."
+    },
+    "/users/{userId}/homework_progress/{homeworkId}": {
+      "schema": { "$ref": "#/entities/HomeworkProgress" },
+      "description": "Per-student assignment completion flags."
+    },
+    "/users/{userId}/notice_acks/{noticeId}": {
+      "schema": { "$ref": "#/entities/NoticeAcknowledgement" },
+      "description": "Per-user notice acknowledgement flags."
+    },
+    "/account_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AccountInvite" },
+      "description": "Hierarchy-scoped role invitations matched by verified Google email."
+    },
+    "/student_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Student roster profiles with parent contact info and 5 facial landmark encodings."
+    },
+    "/admin_security/{userId}": {
+      "schema": { "$ref": "#/entities/AdminVaultCredential" },
+      "description": "Secondary Super Admin password hashes."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Attendance records created by Teachers/Principals/SuperAdmins."
+    },
+    "/homework/{homeworkId}": {
+      "schema": { "$ref": "#/entities/HomeworkItem" },
+      "description": "School homework assignments."
+    },
+    "/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/SchoolNotice" },
+      "description": "Campus notices."
+    },
+    "/lost_found/{itemId}": {
+      "schema": { "$ref": "#/entities/LostFoundItem" },
+      "description": "Campus lost and found board."
+    },
+    "/teacher_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/TeacherMessage" },
+      "description": "Parent-teacher messages scoped to linked children."
+    },
+    "/school_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SchoolSettings" },
+      "description": "Super-Admin-only school settings."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Append-only security audit trail."
+    }
+  }
+}

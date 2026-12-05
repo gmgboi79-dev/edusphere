@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">EduSphere</string>
+    <string name="tagline">Smart School Ecosystem</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_attendance">Attendance</string>
+    <string name="nav_lost_found">Lost &amp; Found</string>
+    <string name="nav_hub">School Hub</string>
+    <string name="nav_admin">Admin</string>
+    <string name="nav_ai">AI Tutor</string>
+    <string name="cd_hero_banner">EduSphere smart campus illustration</string>
+    <string name="cd_lost_found_empty">Lost and found empty state illustration</string>
+    <string name="cd_user_avatar">Student or user profile badge</string>
+    <string name="cd_camera_preview">Live face recognition camera preview</string>
+    <string name="cd_item_photo">Lost or found item photo</string>
+</resources>
